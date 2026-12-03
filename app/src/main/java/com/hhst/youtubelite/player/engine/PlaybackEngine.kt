@@ -827,9 +827,44 @@ class PlaybackEngine(
 
     override fun setVideoSurface(surface: SurfaceView?) {
         playerLog("surface_changed", mapOf("attached" to (surface != null), "valid" to surface?.holder?.surface?.isValid))
+        videoSurface?.removeOnLayoutChangeListener(surfaceLayoutListener)
         videoSurface = surface
+        surface?.addOnLayoutChangeListener(surfaceLayoutListener)
         performance.stabilize(elapsed())
         player.setVideoSurfaceView(surface)
+        surface?.let { updateViewport(it.width, it.height) }
+    }
+
+    /** Physical pixel size of the video surface; 0 until it is laid out. */
+    private var viewportWidth = 0
+    private var viewportHeight = 0
+
+    private val surfaceLayoutListener = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+        updateViewport(view.width, view.height)
+    }
+
+    /**
+     * Automatic quality follows the surface the video is drawn on: the selector
+     * keeps the smallest rendition that still fills it and steps up when the
+     * surface grows. On a 1080 px wide phone (scaled by [viewportScale]) that
+     * is 480p in the portrait page player and 720p in landscape fullscreen.
+     * A manual pick is an explicit size constraint and ignores the viewport.
+     */
+    private fun updateViewport(width: Int, height: Int) {
+        if (width <= 0 || height <= 0 || (width == viewportWidth && height == viewportHeight)) return
+        viewportWidth = width; viewportHeight = height
+        playerLog("viewport_changed", mapOf("width" to width, "height" to height))
+        if (pinnedQuality == null) applyViewport()
+    }
+
+    private fun applyViewport() {
+        val scale = viewportScale(appContext.resources.displayMetrics.let { it.widthPixels to it.heightPixels },
+            appContext.resources.configuration.smallestScreenWidthDp)
+        trackSelector.parameters = trackSelector.parameters.buildUpon().apply {
+            if (viewportWidth > 0 && viewportHeight > 0) {
+                setViewportSize((viewportWidth * scale).toInt(), (viewportHeight * scale).toInt(), false)
+            } else clearViewportSizeConstraints()
+        }.build()
     }
 
     // -- controls --
@@ -1055,12 +1090,14 @@ class PlaybackEngine(
             .clearVideoSizeConstraints()
             .setMinVideoSize(0, 0)
             .build()
+        applyViewport()
     }
 
     /** Height-only pin without an explicit override; the selector adapts within it. */
     private fun pinVideoHeight(height: Int) {
         trackSelector.parameters = trackSelector.parameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .clearViewportSizeConstraints()
             .setMaxVideoSize(Int.MAX_VALUE, height)
             .setMinVideoSize(0, height)
             .build()
@@ -1070,6 +1107,7 @@ class PlaybackEngine(
     private fun applyVideoTrackOverride(match: VideoTrackRef) {
         trackSelector.parameters = trackSelector.parameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .clearViewportSizeConstraints()
             .setMaxVideoSize(Int.MAX_VALUE, match.format.height)
             .setMinVideoSize(0, match.format.height)
             .setOverrideForType(TrackSelectionOverride(match.group.mediaTrackGroup, match.index))
@@ -2046,6 +2084,20 @@ class PlaybackEngine(
 }
 
 /** Bound compressed samples too: a 50 s high-bitrate buffer can exhaust a 256 MB heap. */
+/**
+ * Phones (smallest width < 600 dp) treat the screen's short side as at most
+ * [PHONE_AUTO_SHORT_SIDE] px: on a 5-7" panel 720 lines are already ~270 ppi,
+ * at the eye's limit at phone distance, so 1080p fullscreen and 720p in the
+ * portrait page player only cost data. Tablets keep their real pixels.
+ */
+internal const val PHONE_AUTO_SHORT_SIDE = 720
+
+internal fun viewportScale(screenPx: Pair<Int, Int>, smallestWidthDp: Int): Float {
+    val shortSide = minOf(screenPx.first, screenPx.second)
+    if (smallestWidthDp >= 600 || shortSide <= PHONE_AUTO_SHORT_SIDE) return 1f
+    return PHONE_AUTO_SHORT_SIDE.toFloat() / shortSide
+}
+
 internal fun mediaBufferBudgetBytes(maxHeapBytes: Long): Int =
     (maxHeapBytes / 8).coerceIn(16L * 1024 * 1024, 64L * 1024 * 1024).toInt()
 

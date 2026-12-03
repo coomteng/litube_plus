@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const script = fs.readFileSync('app/src/main/assets/script/shorts-quality.js', 'utf8');
-function page(host, dpr = 3) {
+function page(host, dpr = 3, screen = { width: 800, height: 1280 }) {
   const video = { getBoundingClientRect: () => ({width:300,height:500,top:0,bottom:500}), closest: () => host };
   if (host && !host.querySelector) host.querySelector = () => video;
-  const context = { location: { pathname: '/shorts/fixture' }, innerWidth: 360, innerHeight: 800, devicePixelRatio: dpr,
+  const context = { location: { pathname: '/shorts/fixture' }, innerWidth: 360, innerHeight: 800, devicePixelRatio: dpr, screen,
     document: { querySelectorAll: sel => sel === 'video' ? [video] : [], querySelector: () => null, addEventListener() {} },
     addEventListener() {}, navigator: {}, Lite: { module() {}, sheet() {}, isShorts: () => true, text: key => ({auto:'自动',unavailable:'不可用'})[key] } };
   context.window = context;
@@ -68,6 +68,14 @@ test('a one-x screen keeps a modest floor', () => {
   assert.equal(page(wide, 4).floorLevel(wide), 'hd1080'); // 1200 px: capped at 1080p, beyond the eye at phone distance
   const only4k = { getAvailableQualityLevels: () => ['hd2160'], setPlaybackQualityRange() {} };
   assert.equal(page(only4k, 4).floorLevel(only4k), 'hd2160'); // nothing at or under the cap: best available
+});
+test('phones cap automatic Shorts quality at 720p', () => {
+  const host = { getAvailableQualityLevels: () => ['hd1080','hd720','large','medium'], setPlaybackQualityRange() {} };
+  assert.equal(page(host, 3, { width: 360, height: 720 }).floorLevel(host), 'hd720'); // 810 px wanted, phone cap 720
+  assert.equal(page(host, 1, { width: 360, height: 720 }).floorLevel(host), 'medium'); // below the cap: screen still decides
+  const no720 = { getAvailableQualityLevels: () => ['hd1080','large'], setPlaybackQualityRange() {} };
+  assert.equal(page(no720, 3, { width: 360, height: 720 }).floorLevel(no720), 'hd1080'); // nothing covers 720: smallest step up
+  assert.equal(page(host, 3, { width: 800, height: 1280 }).floorLevel(host), 'hd1080'); // tablet keeps the 1080p cap
 });
 test('legacy quality setters and API failures degrade without invented choices', () => {
   let chosen;

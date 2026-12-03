@@ -38,16 +38,24 @@
    *  layout) and never steps up, whatever the bandwidth. Pick the smallest
    *  level that covers the physical pixels of the video's short side (a
    *  vertical 1080p Short is 1080x1920), with 10% slack so a 1107 px wide
-   *  screen still settles on 1080p, and cap at 1080p: at phone viewing
-   *  distance a 6-7" screen is already past the eye's ~300 ppi limit there,
-   *  so 1440p only costs data. */
+   *  screen still settles on 1080p, and cap at 1080p on tablets (720p on
+   *  phones, below): beyond that the extra pixels only cost data. */
   const AUTO_CAP = heights.hd1080;
+  /** Phones (screen short side under 600 CSS px) cap at 720p: a 5-7" panel
+   *  is ~270 ppi at 720 lines, already at the eye's limit at phone distance,
+   *  and a Short at 720p costs about half the data of 1080p. */
+  const PHONE_CAP = heights.hd720;
+  function autoCap() {
+    const screen = window.screen;
+    const shortSide = Math.min(screen?.width || window.innerWidth || 0, screen?.height || window.innerHeight || 0);
+    return shortSide > 0 && shortSide < 600 ? PHONE_CAP : AUTO_CAP;
+  }
   function floorLevel(host) {
     const available = levels(host).filter(level => heights[level]).sort((a, b) => heights[a] - heights[b]);
     if (!available.length) return null;
     const rect = host.querySelector?.('video')?.getBoundingClientRect?.();
     const css = rect?.width && rect?.height ? Math.min(rect.width, rect.height) : Math.min(window.innerWidth || 0, window.innerHeight || 0);
-    const target = Math.min(css * (window.devicePixelRatio || 1) * 0.9, AUTO_CAP);
+    const target = Math.min(css * (window.devicePixelRatio || 1) * 0.9, autoCap());
     return available.find(level => heights[level] >= target) || available[available.length - 1];
   }
   /** Pins [level]. The player ignores a range equal to its stored
