@@ -37,8 +37,12 @@ URL directly as an alternative.
 ## What Litube Plus changes
 
 * Shorts tab pre-warmed in the background: bottom-bar Shorts → playing in ~1 s instead of ~4 s.
-* Shorts automatic quality follows the screen (1080p on a 1080p panel; upstream's WebView
-  player sizes it to the CSS viewport and sits at 360p).
+* Automatic quality follows the screen: the native player keeps the smallest rendition that
+  fills the video surface (on phones the short side counts as at most 720 px, so 480p in the
+  page player and 720p fullscreen on a 1080p phone); Shorts cap at 720p on phones, 1080p on
+  tablets. About half the data of picking the highest rendition, a manual pick still wins.
+* No data while nothing plays: a paused video stops buffering after 5 s, and the pre-warmed
+  Shorts tab loads the page but not the media until it is opened.
 * Faster watch start-up: gzip'd HLS playlists, cookie reads off the media read path.
 * Shorts keep playing with the screen off / in the background when background play is on.
 * Exynos 9610/9611 (Galaxy A50/A51/M31, Tab S6 Lite): VP9 kept off the hardware decoder
