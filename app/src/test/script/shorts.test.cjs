@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const script = fs.readFileSync('app/src/main/assets/script/shorts.js', 'utf8');
-function page({ blocked = false, prefs = {} } = {}) {
+function page({ blocked = false, prefs = {}, tabActive = true, fetch } = {}) {
   let now = 0, ensure, timer;
   const listeners = new Map(), events = [];
   const video = { readyState: 3, paused: true, muted: true, volume: 0, playbackRate: 1.5, dataset: {},
@@ -24,7 +24,9 @@ function page({ blocked = false, prefs = {} } = {}) {
     setTimeout: fn => { timer = fn; return 1; }, clearTimeout: () => { timer = null; },
     Lite: { module: (_, callback) => { ensure = callback; }, prefs: () => prefs,
       isShorts: () => /^\/shorts(?:\/|$)/.test(context.location.pathname) },
-    Bridge: { shortsAudioReady: () => events.push('ready'), shortsAutoplayBlocked: (_, reason) => events.push(reason) } };
+    fetch, URL, Promise,
+    Bridge: { isActiveTab: () => context.tabActive, shortsAudioReady: () => events.push('ready'), shortsAutoplayBlocked: (_, reason) => events.push(reason) } };
+  context.tabActive = tabActive;
   context.window = context; vm.runInNewContext(script, context);
   return { video, context, events, poll: t => { now = t; ensure(); },
     touch: (type, x = 100, y = 100, target = root) => listeners.get(type)?.({ target, touches: [{ clientX: x, clientY: y }] }),
@@ -33,6 +35,23 @@ function page({ blocked = false, prefs = {} } = {}) {
 test('hidden tabs pause all webpage media', () => {
   const p = page(); p.poll(1); assert.equal(p.video.paused, false);
   p.fire('tabVisibilityChanged', { active: false }); p.poll(4000); assert.equal(p.video.paused, true);
+});
+test('a hidden (pre-warmed) Shorts tab holds media downloads until it shows', async () => {
+  const calls = [];
+  const p = page({ tabActive: false, fetch: url => { calls.push(url); return Promise.resolve('ok'); } });
+  const flush = () => new Promise(r => setImmediate(r));
+  p.context.fetch('https://m.youtube.com/youtubei/v1/player'); // page data still loads
+  const media = p.context.fetch('https://rr1---sn-x.googlevideo.com/videoplayback?id=a&itag=1');
+  await flush(); assert.deepEqual(calls, ['https://m.youtube.com/youtubei/v1/player']);
+  p.context.tabActive = true; p.fire('tabVisibilityChanged', { active: true });
+  assert.equal(await media, 'ok'); assert.equal(calls.length, 2);
+  p.context.fetch('https://rr1---sn-x.googlevideo.com/videoplayback?id=a&itag=2'); // visible: straight through
+  assert.equal(calls.length, 3);
+});
+test('a visible Shorts tab never holds media', () => {
+  const calls = [];
+  const p = page({ fetch: url => { calls.push(url); return Promise.resolve(); } });
+  p.context.fetch('https://rr1---sn-x.googlevideo.com/videoplayback?id=a'); assert.equal(calls.length, 1);
 });
 test('blocked sound reports fallback once; success is based on media state', () => {
   const blocked = page({ blocked: true }); [1, 1000, 2000, 3000, 4000].forEach(blocked.poll);

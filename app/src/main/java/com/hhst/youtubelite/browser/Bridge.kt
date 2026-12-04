@@ -140,6 +140,8 @@ class Bridge(
         }
     }
     @JavascriptInterface fun shouldInheritShorts(): Boolean = inheritShorts()
+    /** False while this tab is hidden (e.g. the pre-warmed Shorts host): shorts.js holds media downloads until it shows. */
+    @JavascriptInterface fun isActiveTab(): Boolean = isActive()
     @JavascriptInterface fun shortsAutoplayBlocked(url: String?, reason: String?) {
         if (url == null || !UrlPolicy.isAllowedUrl(url) || !PageKind.isShorts(url)) return
         val origin = pageOrigin()

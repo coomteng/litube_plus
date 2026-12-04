@@ -73,8 +73,28 @@
     }
     return true;
   }
+  // The Shorts tab is pre-warmed in a hidden WebView so that opening it is instant. The page,
+  // reel list and first item's metadata load there, but the player would also download the
+  // first Short's media (0.1-1 MB, one SABR POST) that may never be watched. Hold media requests
+  // while this tab is hidden and release them when it shows; the rest of the hydration (page,
+  // reel list, player response) still happens, so opening Shorts stays at about one second.
+  const inactiveTab = () => { try { return isShorts() && window.Bridge?.isActiveTab?.() === false; } catch (_) { return false; } };
+  const held = [];
+  function releaseMedia() { if (!inactiveTab()) while (held.length) held.shift()(); }
+  function pollHeld() { setTimeout(() => { releaseMedia(); if (held.length) pollHeld(); }, 500); }
+  const nativeFetch = window.fetch;
+  if (typeof nativeFetch === 'function') {
+    window.fetch = function (input, init) {
+      const url = typeof input === 'string' ? input : String(input?.url || '');
+      if (!/\/videoplayback\b/.test(url) || !inactiveTab()) return nativeFetch.apply(this, arguments);
+      const self = this, args = arguments;
+      return new Promise(resolve => { held.push(resolve); if (held.length === 1) pollHeld(); })
+        .then(() => nativeFetch.apply(self, args));
+    };
+  }
   window.addEventListener('tabVisibilityChanged', e => {
     active = e.detail?.active === true;
+    if (active) releaseMedia();
     if (!active && isShorts()) stop();
     else ensure();
   });

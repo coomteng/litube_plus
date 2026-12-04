@@ -24,6 +24,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format as MediaFormat
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Timeline
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -35,7 +36,13 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.TrackGroupArray
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.hhst.youtubelite.R
 import com.hhst.youtubelite.browser.PageKind
@@ -275,7 +282,7 @@ class PlaybackEngine(
     private val player: ExoPlayer = ExoPlayer.Builder(context)
         .setRenderersFactory(QuirkAwareRenderersFactory(context).setEnableDecoderFallback(true))
         .setTrackSelector(trackSelector)
-        .setLoadControl(defaultLoadControl())
+        .setLoadControl(PausedLoadControl(defaultLoadControl()))
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -2083,7 +2090,6 @@ class PlaybackEngine(
     }
 }
 
-/** Bound compressed samples too: a 50 s high-bitrate buffer can exhaust a 256 MB heap. */
 /**
  * Phones (smallest width < 600 dp) treat the screen's short side as at most
  * [PHONE_AUTO_SHORT_SIDE] px: on a 5-7" panel 720 lines are already ~270 ppi,
@@ -2098,8 +2104,40 @@ internal fun viewportScale(screenPx: Pair<Int, Int>, smallestWidthDp: Int): Floa
     return PHONE_AUTO_SHORT_SIDE.toFloat() / shortSide
 }
 
+/** Bound compressed samples too: a 50 s high-bitrate buffer can exhaust a 256 MB heap. */
 internal fun mediaBufferBudgetBytes(maxHeapBytes: Long): Int =
     (maxHeapBytes / 8).coerceIn(16L * 1024 * 1024, 64L * 1024 * 1024).toInt()
+
+/**
+ * Paused means no data: while the user has paused, loading stops once
+ * [PAUSED_BUFFER_US] is buffered (enough for a first frame and an instant
+ * resume). The default control keeps reading ahead up to 50-60 s even when
+ * paused, so a pause right after opening a video still downloads ~4 MB.
+ */
+@UnstableApi
+internal class PausedLoadControl(private val delegate: LoadControl) : LoadControl {
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
+        (parameters.playWhenReady || parameters.bufferedDurationUs < PAUSED_BUFFER_US) &&
+            delegate.shouldContinueLoading(parameters)
+
+    // Everything else is forwarded explicitly: Kotlin `by` delegation skips Java
+    // default methods, which would silently replace DefaultLoadControl's logic.
+    override fun onPrepared(playerId: PlayerId) = delegate.onPrepared(playerId)
+    override fun onTracksSelected(
+        parameters: LoadControl.Parameters, trackGroups: TrackGroupArray, trackSelections: Array<out ExoTrackSelection?>,
+    ) = delegate.onTracksSelected(parameters, trackGroups, trackSelections)
+    override fun onStopped(playerId: PlayerId) = delegate.onStopped(playerId)
+    override fun onReleased(playerId: PlayerId) = delegate.onReleased(playerId)
+    override fun getAllocator(playerId: PlayerId): Allocator = delegate.getAllocator(playerId)
+    override fun getBackBufferDurationUs(playerId: PlayerId): Long = delegate.getBackBufferDurationUs(playerId)
+    override fun retainBackBufferFromKeyframe(playerId: PlayerId): Boolean = delegate.retainBackBufferFromKeyframe(playerId)
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean = delegate.shouldStartPlayback(parameters)
+    override fun shouldContinuePreloading(
+        playerId: PlayerId, timeline: Timeline, mediaPeriodId: MediaSource.MediaPeriodId, bufferedDurationUs: Long,
+    ): Boolean = delegate.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
+}
+
+internal const val PAUSED_BUFFER_US = 5_000_000L
 
 /** Keep the time windows, but let the byte budget stop high-bitrate read-ahead. */
 @UnstableApi
