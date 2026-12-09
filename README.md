@@ -43,6 +43,8 @@ URL directly as an alternative.
   tablets. About half the data of picking the highest rendition, a manual pick still wins.
 * No data while nothing plays: a paused video stops buffering after 5 s, and the pre-warmed
   Shorts tab loads the page but not the media until it is opened.
+* Adjustable read-ahead buffer (Settings → Playback, 10–120 s, default 50 s): longer rides out
+  network drops, shorter saves data; very high-bitrate video stops earlier to stay within memory.
 * Faster watch start-up: gzip'd HLS playlists, cookie reads off the media read path.
 * Shorts keep playing with the screen off / in the background when background play is on.
 * Exynos 9610/9611 (Galaxy A50/A51/M31, Tab S6 Lite): VP9 kept off the hardware decoder
