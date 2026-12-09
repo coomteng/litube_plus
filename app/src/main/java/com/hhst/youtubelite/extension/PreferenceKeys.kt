@@ -13,6 +13,12 @@ object PreferenceKeys {
     }
 
     const val HAPTIC_STRENGTH = "haptic_strength"
+    /** Seconds of media the player reads ahead while playing (long, not boolean). */
+    const val BUFFER_SECONDS = "buffer_seconds"
+    const val BUFFER_SECONDS_DEFAULT = 50
+    const val BUFFER_SECONDS_MIN = 10
+    const val BUFFER_SECONDS_MAX = 120
+    const val BUFFER_SECONDS_STEP = 5
     const val ENABLE_DISPLAY_DISLIKES = "enable_display_dislikes"
     const val ENABLE_HIDE_SHORTS = "enable_hide_shorts"
     const val REMEMBER_QUALITY = "remember_quality"

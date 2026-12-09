@@ -48,6 +48,8 @@ data class Extension(
                 title = R.string.player,
                 icon = R.drawable.ic_play,
                 children = listOf(
+                    Extension(id = PreferenceKeys.BUFFER_SECONDS, key = PreferenceKeys.BUFFER_SECONDS,
+                        title = R.string.buffer_seconds, summary = R.string.buffer_seconds_summary, kind = ExtensionKind.SLIDER),
                     toggle(PreferenceKeys.REMEMBER_LAST_POSITION, R.string.remember_last_position),
                     toggle(PreferenceKeys.REMEMBER_QUALITY, R.string.remember_quality),
                     toggle(PreferenceKeys.REMEMBER_PLAYBACK_SPEED, R.string.remember_playback_speed),

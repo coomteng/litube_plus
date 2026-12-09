@@ -16,6 +16,7 @@ data class SettingsBackupData(
     val version: Int = 1,
     val preferences: Map<String, Boolean>? = null,
     val hapticStrength: Int? = null,
+    val bufferSeconds: Int? = null,
     val download: DownloadBackupData? = null,
 )
 
@@ -29,6 +30,7 @@ object SettingsBackup {
             version = 1,
             preferences = manager.allPreferences(),
             hapticStrength = manager.hapticStrength(),
+            bufferSeconds = manager.bufferSeconds(),
             download = DownloadBackupData(
                 wifiOnly = downloadPrefs.wifiOnly(),
                 maxConnections = downloadPrefs.maxConnections(),
@@ -46,7 +48,7 @@ object SettingsBackup {
     fun apply(data: SettingsBackupData, manager: ExtensionManager, downloadPrefs: DownloadPrefs) {
         val operation = AppLog.operation(AppLog.Category.EXTENSION, "settings_import")
         try {
-            data.preferences?.let { manager.importPreferences(it, data.hapticStrength) }
+            data.preferences?.let { manager.importPreferences(it, data.hapticStrength, data.bufferSeconds) }
             data.download?.let { download ->
                 download.wifiOnly?.let { downloadPrefs.setWifiOnly(it) }
                 download.maxConnections?.let { downloadPrefs.setMaxConnections(it) }

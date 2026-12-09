@@ -24,13 +24,14 @@ class ExtensionViewModel(
             expanded = emptySet(),
             toggles = snapshotToggles(sections),
             hapticStrength = manager.hapticStrength(),
+            bufferSeconds = manager.bufferSeconds(),
         ),
     )
     val uiState: StateFlow<ExtensionUiState> = _uiState.asStateFlow()
 
     private val preferenceListener: (String) -> Unit = {
         _uiState.update { state ->
-            state.copy(toggles = snapshotToggles(sections), hapticStrength = manager.hapticStrength())
+            state.copy(toggles = snapshotToggles(sections), hapticStrength = manager.hapticStrength(), bufferSeconds = manager.bufferSeconds())
         }
     }
 
@@ -67,6 +68,10 @@ class ExtensionViewModel(
         manager.setHapticStrength(value)
     }
 
+    fun setBufferSeconds(value: Int) {
+        manager.setBufferSeconds(value)
+    }
+
     private fun snapshotToggles(nodes: List<Extension>): Map<String, Boolean> {
         val out = linkedMapOf<String, Boolean>()
         fun walk(list: List<Extension>) {
@@ -89,4 +94,5 @@ data class ExtensionUiState(
     val expanded: Set<String>,
     val toggles: Map<String, Boolean>,
     val hapticStrength: Int = 30,
+    val bufferSeconds: Int = PreferenceKeys.BUFFER_SECONDS_DEFAULT,
 )

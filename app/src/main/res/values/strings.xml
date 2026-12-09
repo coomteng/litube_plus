@@ -267,6 +267,9 @@
     <string name="download_audio_dubbed">Dubbed</string>
     <string name="haptic_strength">Haptic strength</string>
     <string name="haptics_off">Off</string>
+    <string name="buffer_seconds">Read-ahead buffer</string>
+    <string name="buffer_seconds_value">%1$d s</string>
+    <string name="buffer_seconds_summary">How far ahead the player downloads while playing. More rides out network drops but uses more data if you stop early. High-bitrate videos may stop sooner to save memory.</string>
     <string name="close_player">Close player</string>
     <string name="gallery_save">Save image</string>
     <string name="gallery_saved">Image saved</string>

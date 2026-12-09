@@ -277,12 +277,14 @@ class PlaybackEngine(
 ) : PlaybackApi {
 
     private val appContext = context.applicationContext
+    /** Cached [ExtensionManager.bufferSeconds]: read on the playback thread every few ms. */
+    @Volatile private var bufferSeconds = prefs.bufferSeconds()
     private val trackSelector = DefaultTrackSelector(context, StartCappedSelectionFactory())
 
     private val player: ExoPlayer = ExoPlayer.Builder(context)
         .setRenderersFactory(QuirkAwareRenderersFactory(context).setEnableDecoderFallback(true))
         .setTrackSelector(trackSelector)
-        .setLoadControl(PausedLoadControl(defaultLoadControl()))
+        .setLoadControl(playbackLoadControl { bufferSeconds })
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -444,6 +446,7 @@ class PlaybackEngine(
         applyCodecQuirks()
         prefs.addOnChangedListener { key ->
             if (key == PreferenceKeys.AVOID_VP9 || key == "*") handler.post { applyCodecQuirks() }
+            if (key == PreferenceKeys.BUFFER_SECONDS || key == "*") bufferSeconds = prefs.bufferSeconds()
         }
         val telemetry = PlaybackTelemetry()
         player.addAnalyticsListener(telemetry)
@@ -2139,6 +2142,70 @@ internal class PausedLoadControl(private val delegate: LoadControl) : LoadContro
 
 internal const val PAUSED_BUFFER_US = 5_000_000L
 
+/**
+ * Byte budget for a [seconds] read-ahead target. Up to 60 s it is the base
+ * [mediaBufferBudgetBytes]; longer targets scale it linearly, but never past
+ * a quarter of the heap or [MAX_BUFFER_BYTES], so 120 s of 4K cannot OOM.
+ */
+internal fun mediaBufferBudgetBytes(maxHeapBytes: Long, seconds: Int): Int {
+    val base = mediaBufferBudgetBytes(maxHeapBytes).toLong()
+    if (seconds <= 60) return base.toInt()
+    val ceiling = minOf(maxHeapBytes / 4, MAX_BUFFER_BYTES).coerceAtLeast(base)
+    return (base * seconds / 60).coerceAtMost(ceiling).toInt()
+}
+
+internal const val MAX_BUFFER_BYTES = 128L * 1024 * 1024
+/** Once the target is reached, loading resumes only after the buffer drains this far below it. */
+internal const val BUFFER_HYSTERESIS_US = 10_000_000L
+
+/**
+ * Stops read-ahead at the user's target ([seconds]) or its byte budget
+ * ([budgetBytes]), whichever comes first. Like DefaultLoadControl's 50/60 s
+ * window it loads in bursts: it keeps going up to target + 10 s, then waits
+ * until the buffer falls below the target. [delegate] must allow at least
+ * that much time and bytes; it still owns allocation and start/rebuffer
+ * thresholds. Read per call, so a new target applies without rebuilding the player.
+ */
+@UnstableApi
+internal class BufferTargetLoadControl(
+    private val delegate: LoadControl,
+    private val seconds: () -> Int,
+    private val budgetBytes: (Int) -> Int,
+) : LoadControl {
+    private val loading = java.util.concurrent.ConcurrentHashMap<PlayerId, Boolean>()
+
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+        val target = seconds()
+        val id = parameters.playerId
+        val wants = delegate.shouldContinueLoading(parameters) &&
+            delegate.getAllocator(id).totalBytesAllocated < budgetBytes(target)
+        val buffered = parameters.bufferedDurationUs
+        val targetUs = target * 1_000_000L
+        val next = when {
+            !wants -> false
+            buffered < targetUs -> true
+            buffered >= targetUs + BUFFER_HYSTERESIS_US -> false
+            else -> loading[id] == true
+        }
+        loading[id] = next
+        return next
+    }
+
+    override fun onPrepared(playerId: PlayerId) = delegate.onPrepared(playerId)
+    override fun onTracksSelected(
+        parameters: LoadControl.Parameters, trackGroups: TrackGroupArray, trackSelections: Array<out ExoTrackSelection?>,
+    ) = delegate.onTracksSelected(parameters, trackGroups, trackSelections)
+    override fun onStopped(playerId: PlayerId) { loading.remove(playerId); delegate.onStopped(playerId) }
+    override fun onReleased(playerId: PlayerId) { loading.remove(playerId); delegate.onReleased(playerId) }
+    override fun getAllocator(playerId: PlayerId): Allocator = delegate.getAllocator(playerId)
+    override fun getBackBufferDurationUs(playerId: PlayerId): Long = delegate.getBackBufferDurationUs(playerId)
+    override fun retainBackBufferFromKeyframe(playerId: PlayerId): Boolean = delegate.retainBackBufferFromKeyframe(playerId)
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean = delegate.shouldStartPlayback(parameters)
+    override fun shouldContinuePreloading(
+        playerId: PlayerId, timeline: Timeline, mediaPeriodId: MediaSource.MediaPeriodId, bufferedDurationUs: Long,
+    ): Boolean = delegate.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
+}
+
 /** Keep the time windows, but let the byte budget stop high-bitrate read-ahead. */
 @UnstableApi
 internal fun defaultLoadControl(): DefaultLoadControl = DefaultLoadControl.Builder()
@@ -2146,3 +2213,26 @@ internal fun defaultLoadControl(): DefaultLoadControl = DefaultLoadControl.Build
     .setTargetBufferBytes(mediaBufferBudgetBytes(Runtime.getRuntime().maxMemory()))
     .setPrioritizeTimeOverSizeThresholds(false)
     .build()
+
+/** Production load policy: paused 5 s cap, then the user's [seconds] target and its byte budget. */
+@UnstableApi
+internal fun playbackLoadControl(
+    maxHeapBytes: Long = Runtime.getRuntime().maxMemory(),
+    seconds: () -> Int,
+): LoadControl = PausedLoadControl(BufferTargetLoadControl(
+    userLoadControl(maxHeapBytes), seconds, { mediaBufferBudgetBytes(maxHeapBytes, it) },
+))
+
+/**
+ * The widest window [BufferTargetLoadControl] may ask for: max target plus
+ * hysteresis, and the byte budget of the max target. The wrapper narrows both.
+ */
+@UnstableApi
+internal fun userLoadControl(maxHeapBytes: Long): DefaultLoadControl {
+    val windowMs = PreferenceKeys.BUFFER_SECONDS_MAX * 1000 + (BUFFER_HYSTERESIS_US / 1000).toInt()
+    return DefaultLoadControl.Builder()
+        .setBufferDurationsMs(windowMs, windowMs, 500, 4_000)
+        .setTargetBufferBytes(mediaBufferBudgetBytes(maxHeapBytes, PreferenceKeys.BUFFER_SECONDS_MAX))
+        .setPrioritizeTimeOverSizeThresholds(false)
+        .build()
+}

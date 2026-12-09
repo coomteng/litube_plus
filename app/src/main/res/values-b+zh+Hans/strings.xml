@@ -254,6 +254,9 @@
     <string name="download_audio_dubbed">配音</string>
     <string name="haptic_strength">触觉反馈强度</string>
     <string name="haptics_off">关闭</string>
+    <string name="buffer_seconds">预读缓冲</string>
+    <string name="buffer_seconds_value">%1$d 秒</string>
+    <string name="buffer_seconds_summary">播放时提前下载多少秒。调大可扛住网络波动，但中途退出会多耗流量；高码率视频可能因内存限制提前停止。</string>
     <string name="close_player">关闭播放器</string>
     <string name="gallery_save">保存图片</string>
     <string name="gallery_saved">图片已保存</string>

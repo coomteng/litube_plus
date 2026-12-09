@@ -8,7 +8,7 @@ class ExtensionManager(private val store: PrefStore) {
 
     init {
         seedDefaults()
-        AppLog.registerSnapshot("controlled_settings") { allPreferences() + mapOf("haptic_strength" to hapticStrength()) }
+        AppLog.registerSnapshot("controlled_settings") { allPreferences() + mapOf("haptic_strength" to hapticStrength(), "buffer_seconds" to bufferSeconds()) }
     }
 
     private val listeners = mutableListOf<(String) -> Unit>()
@@ -55,6 +55,8 @@ class ExtensionManager(private val store: PrefStore) {
         val changedKeys = mutableListOf<String>()
         if (hapticStrength() != 30) changedKeys += PreferenceKeys.HAPTIC_STRENGTH
         store.putLong(prefKey(PreferenceKeys.HAPTIC_STRENGTH), 30L)
+        if (bufferSeconds() != PreferenceKeys.BUFFER_SECONDS_DEFAULT) changedKeys += PreferenceKeys.BUFFER_SECONDS
+        store.putLong(prefKey(PreferenceKeys.BUFFER_SECONDS), PreferenceKeys.BUFFER_SECONDS_DEFAULT.toLong())
         for (key in PreferenceKeys.DEFAULTS.keys) {
             val value = PreferenceKeys.defaultOf(key)
             val pref = prefKey(key)
@@ -73,8 +75,13 @@ class ExtensionManager(private val store: PrefStore) {
     fun allPreferences(): Map<String, Boolean> =
         PreferenceKeys.DEFAULTS.keys.associateWith { isEnabled(it) }
 
-    fun importPreferences(values: Map<String, Boolean>, haptic: Int?) {
+    fun importPreferences(values: Map<String, Boolean>, haptic: Int?, bufferSeconds: Int? = null) {
         val changedKeys = mutableListOf<String>()
+        if (bufferSeconds != null) {
+            val next = clampBufferSeconds(bufferSeconds)
+            if (next != bufferSeconds()) changedKeys += PreferenceKeys.BUFFER_SECONDS
+            store.putLong(prefKey(PreferenceKeys.BUFFER_SECONDS), next.toLong())
+        }
         if (haptic != null) {
             val next = haptic.coerceIn(0, 100)
             if (next != hapticStrength()) changedKeys += PreferenceKeys.HAPTIC_STRENGTH
@@ -107,6 +114,21 @@ class ExtensionManager(private val store: PrefStore) {
         notifyChanged(PreferenceKeys.HAPTIC_STRENGTH)
     }
 
+    /** Read-ahead target in seconds, snapped to [PreferenceKeys.BUFFER_SECONDS_STEP]. */
+    fun bufferSeconds(): Int = clampBufferSeconds(
+        store.getLong(prefKey(PreferenceKeys.BUFFER_SECONDS), PreferenceKeys.BUFFER_SECONDS_DEFAULT.toLong())
+            .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt())
+
+    fun setBufferSeconds(value: Int) {
+        val next = clampBufferSeconds(value)
+        val previous = bufferSeconds()
+        if (next == previous) return
+        store.putLong(prefKey(PreferenceKeys.BUFFER_SECONDS), next.toLong())
+        AppLog.event(AppLog.Category.EXTENSION, "preference_changed", mapOf("key" to PreferenceKeys.BUFFER_SECONDS, "before" to previous, "after" to next))
+        bumpVersion()
+        notifyChanged(PreferenceKeys.BUFFER_SECONDS)
+    }
+
     fun version(): Long = store.getLong(KEY_VERSION, 0L)
 
     private fun seedDefaults() {
@@ -137,6 +159,12 @@ class ExtensionManager(private val store: PrefStore) {
     }
 
     private fun prefKey(key: String): String = "$PREFIX$key"
+
+    private fun clampBufferSeconds(value: Int): Int {
+        val step = PreferenceKeys.BUFFER_SECONDS_STEP
+        val snapped = Math.round(value / step.toFloat()) * step
+        return snapped.coerceIn(PreferenceKeys.BUFFER_SECONDS_MIN, PreferenceKeys.BUFFER_SECONDS_MAX)
+    }
 
     private companion object {
         const val TAG = "ExtensionManager"

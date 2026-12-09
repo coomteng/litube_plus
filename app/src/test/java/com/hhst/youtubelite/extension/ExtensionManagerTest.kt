@@ -42,6 +42,24 @@ class ExtensionManagerTest {
         assertEquals(30, manager.hapticStrength())
     }
 
+    @Test fun bufferSeconds_defaultsSnapClampPersistAndReset() {
+        assertEquals(PreferenceKeys.BUFFER_SECONDS_DEFAULT, manager.bufferSeconds())
+        var changed = 0
+        manager.addOnChangedListener { if (it == PreferenceKeys.BUFFER_SECONDS) changed++ }
+        manager.setBufferSeconds(87)
+        assertEquals(85, manager.bufferSeconds())
+        assertEquals(85, ExtensionManager(store).bufferSeconds())
+        manager.setBufferSeconds(1)
+        assertEquals(PreferenceKeys.BUFFER_SECONDS_MIN, manager.bufferSeconds())
+        manager.setBufferSeconds(999)
+        assertEquals(PreferenceKeys.BUFFER_SECONDS_MAX, manager.bufferSeconds())
+        assertEquals(3, changed)
+        manager.setBufferSeconds(999)
+        assertEquals(3, changed)
+        manager.resetToDefault()
+        assertEquals(PreferenceKeys.BUFFER_SECONDS_DEFAULT, manager.bufferSeconds())
+    }
+
     @Test
     fun seedsDefaultsOnFirstLaunch() {
         for ((key, expected) in PreferenceKeys.DEFAULTS) {

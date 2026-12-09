@@ -54,6 +54,7 @@ import com.hhst.youtubelite.R
 import com.hhst.youtubelite.core.HapticsController
 import com.hhst.youtubelite.extension.Extension
 import com.hhst.youtubelite.extension.ExtensionKind
+import com.hhst.youtubelite.extension.PreferenceKeys
 import com.hhst.youtubelite.ui.components.ConstrainedPage
 import com.hhst.youtubelite.ui.theme.SettingsTokens
 import com.hhst.youtubelite.ui.theme.settingsAppBarHeight
@@ -142,6 +143,8 @@ fun ExtensionScreen(
                             onToggle = { key, enabled -> viewModel.setEnabled(key, enabled); haptics.perform(HapticsController.Event.SELECTION) },
                             strength = uiState.hapticStrength,
                             onStrength = viewModel::setHapticStrength,
+                            bufferSeconds = uiState.bufferSeconds,
+                            onBufferSeconds = viewModel::setBufferSeconds,
                             onPreview = { haptics.perform(HapticsController.Event.SELECTION) },
                             onNavigate = onNavigate,
                         )
@@ -197,6 +200,8 @@ private fun GroupBlock(
     strength: Int,
     onStrength: (Int) -> Unit,
     onPreview: () -> Unit,
+    bufferSeconds: Int,
+    onBufferSeconds: (Int) -> Unit,
 ) {
     val open = node.id in expanded
     val startPad = SettingsTokens.Indent * (depth - 1).coerceAtLeast(0)
@@ -220,10 +225,24 @@ private fun GroupBlock(
                         strength = strength,
                         onStrength = onStrength,
                         onPreview = onPreview,
+                        bufferSeconds = bufferSeconds,
+                        onBufferSeconds = onBufferSeconds,
                         onNavigate = onNavigate,
                     )
                 } else if (child.isNav) {
                     SectionRow(child, depth + 1, rotateChevron = false) { onNavigate(child.id) }
+                } else if (child.kind == ExtensionKind.SLIDER && child.key == PreferenceKeys.BUFFER_SECONDS) {
+                    Column(Modifier.fillMaxWidth().padding(start = startPad + SettingsTokens.PageInset,
+                        end = SettingsTokens.PageInset, top = SettingsTokens.RowPadding, bottom = SettingsTokens.RowPadding)) {
+                        Text(stringResource(child.title), style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(R.string.buffer_seconds_value, bufferSeconds), style = MaterialTheme.typography.bodySmall)
+                        val min = PreferenceKeys.BUFFER_SECONDS_MIN; val max = PreferenceKeys.BUFFER_SECONDS_MAX
+                        Slider(value = bufferSeconds.toFloat(), onValueChange = { onBufferSeconds(Math.round(it)) },
+                            valueRange = min.toFloat()..max.toFloat(),
+                            steps = (max - min) / PreferenceKeys.BUFFER_SECONDS_STEP - 1, onValueChangeFinished = onPreview)
+                        if (child.summary != 0) Text(stringResource(child.summary), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 } else if (child.kind == ExtensionKind.SLIDER) {
                     Column(Modifier.fillMaxWidth().padding(start = startPad + SettingsTokens.PageInset,
                         end = SettingsTokens.PageInset, top = SettingsTokens.RowPadding, bottom = SettingsTokens.RowPadding)) {

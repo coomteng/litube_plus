@@ -36,6 +36,7 @@ class SettingsBackupTest {
         manager.setEnabled(PreferenceKeys.ENABLE_HIDE_SHORTS, true)
         manager.setEnabled(PreferenceKeys.SKIP_SPONSORS, false)
         manager.setHapticStrength(60)
+        manager.setBufferSeconds(90)
         val json = SettingsBackup.export(manager, downloadPrefs)
 
         val target = ExtensionManager(MemoryPrefStore())
@@ -44,6 +45,7 @@ class SettingsBackupTest {
 
         assertEquals(manager.allPreferences(), target.allPreferences())
         assertEquals(60, target.hapticStrength())
+        assertEquals(90, target.bufferSeconds())
     }
 
     @Test
