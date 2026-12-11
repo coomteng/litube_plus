@@ -46,6 +46,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
@@ -89,12 +94,18 @@ fun PlayerIconButton(
     enabled: Boolean = true,
     iconSize: Int = PlayerUi.CHROME_ICON_DP,
     onLongClick: (() -> Unit)? = null,
+    /** Non-null makes this a toggle: when true the icon sits in a filled white circle. */
+    checked: Boolean? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .size(PlayerUi.TOP_ACTION_DP.dp)
             .clip(CircleShape)
+            .then(if (checked != null) Modifier.semantics {
+                role = Role.Switch
+                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+            } else Modifier)
             .then(
                 if (onLongClick != null) {
                     Modifier.combinedClickable(
@@ -115,10 +126,13 @@ fun PlayerIconButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
+        if (checked == true) {
+            Box(Modifier.size((iconSize + 14).dp).background(Color.White, CircleShape))
+        }
         Icon(
             painter = painterResource(icon),
             contentDescription = contentDescription,
-            tint = tint.copy(alpha = if (enabled) 0.92f else 0.35f),
+            tint = if (checked == true) Color(0xFF0F0F0F) else tint.copy(alpha = if (enabled) 0.92f else 0.35f),
             modifier = Modifier.size(iconSize.dp),
         )
     }
@@ -145,6 +159,7 @@ fun TopBar(
     compactBottom: Boolean = false,
     sizing: PlayerUi.ChromeSizing = PlayerUi.CompactChromeSizing,
 ) {
+    val audioOnlyHint = stringResource(if (state.audioOnlyMode) R.string.audio_only_mode_off else R.string.audio_only_mode_on)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val compact = PlayerUi.compactChrome(maxWidth.value, LocalDensity.current.fontScale,
             state.casting || state.castDevices.isNotEmpty())
@@ -226,6 +241,16 @@ fun TopBar(
                         )
                     }
                 }
+                // Audio-only toggle: same switch language as CC. Long press explains it.
+                PlayerIconButton(
+                    icon = R.drawable.ic_headphones,
+                    contentDescription = stringResource(R.string.audio_only_mode),
+                    onClick = { callbacks?.onAudioOnlyMode() },
+                    onLongClick = { callbacks?.onHint(audioOnlyHint) },
+                    modifier = Modifier.width(40.dp),
+                    iconSize = sizing.iconDp,
+                    checked = state.audioOnlyMode,
+                )
                 Box {
                     PlayerIconButton(
                         icon = if (state.subtitleEnabled) {

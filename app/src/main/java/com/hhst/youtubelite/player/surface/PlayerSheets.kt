@@ -109,8 +109,6 @@ fun PlayerSheetHost(
                     onOpenDialog(PlayerDialog.Cast)
                 },
                 onPip = { callbacks.onPip(); onDismiss() },
-                audioOnlyMode = state.audioOnlyMode,
-                onAudioOnlyMode = { callbacks.onAudioOnlyMode(); onDismiss() },
                 onAudio = {
                     onDismiss()
                     onOpenDialog(PlayerDialog.Audio)
@@ -257,8 +255,6 @@ private fun MoreSheet(
     onResize: () -> Unit,
     onCast: () -> Unit,
     onPip: () -> Unit,
-    audioOnlyMode: Boolean,
-    onAudioOnlyMode: () -> Unit,
     onAudio: () -> Unit,
     onSubtitleStyle: () -> Unit,
     onInfo: () -> Unit,
@@ -277,8 +273,6 @@ private fun MoreSheet(
         onSpeed?.let { MoreRow(R.drawable.ic_settings, stringResource(R.string.info_playback_speed), it) }
         MoreRow(R.drawable.ic_cast, stringResource(R.string.cast), onCast)
         if (showPip) MoreRow(R.drawable.ic_pip, stringResource(R.string.pip), onPip)
-        MoreRow(R.drawable.ic_headphones,
-            stringResource(if (audioOnlyMode) R.string.audio_only_mode_off else R.string.audio_only_mode_on), onAudioOnlyMode)
         MoreRow(R.drawable.ic_track, stringResource(R.string.audio_track), onAudio)
         MoreRow(R.drawable.ic_subtitles_on, stringResource(R.string.subtitle_style), onSubtitleStyle)
         MoreRow(R.drawable.ic_info, stringResource(R.string.info), onInfo)

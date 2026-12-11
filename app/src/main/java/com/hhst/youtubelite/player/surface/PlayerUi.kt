@@ -87,7 +87,7 @@ object PlayerUi {
 
     /** Reserve metadata space instead of packing smaller, overlapping action buttons. */
     fun compactChrome(widthDp: Float, fontScale: Float, hasCast: Boolean): Boolean =
-        widthDp < TOP_ACTION_DP * (if (hasCast) 7 else 6) + 24 + 128 * fontScale
+        widthDp < TOP_ACTION_DP * (if (hasCast) 8 else 7) + 24 + 128 * fontScale
 
     data class ChromeSizing(
         val iconDp: Int,

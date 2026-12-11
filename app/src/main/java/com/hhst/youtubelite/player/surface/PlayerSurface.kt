@@ -53,6 +53,16 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import android.os.Build
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
@@ -310,7 +320,7 @@ fun PlayerSurface(
             Box(Modifier.fillMaxSize().background(Color.Black))
         }
         if (state.audioOnlyMode && !state.casting) {
-            AudioOnlyCover(state, compact = state.mini || pip)
+            AudioOnlyBackdrop(state)
         }
 
         if (state.mini && !pip) {
@@ -404,9 +414,21 @@ fun PlayerSurface(
                             with(density) { bottomBarHeightPx.toDp().value } + 8f),
                     )
 
+                    val audioCard = state.audioOnlyMode && !state.casting && !pip && !state.locked && state.error == null
+                    if (audioCard) {
+                        // The card stays up with the chrome hidden: there is no video to uncover.
+                        AudioOnlyCard(
+                            state = state,
+                            onPlayPause = callbacks::onPlayPause,
+                            onPrevious = callbacks::onPrevious,
+                            onNext = callbacks::onNext,
+                            modifier = Modifier.fillMaxWidth().align(Alignment.Center)
+                                .padding(top = with(density) { topBarHeightPx.toDp() }, bottom = with(density) { bottomBarHeightPx.toDp() }),
+                        )
+                    }
                     AnimatedVisibility(
                         visible = (showChrome || state.loading) && !state.locked &&
-                            state.error == null && !pip,
+                            state.error == null && !pip && !audioCard,
                         enter = fadeIn(),
                         exit = fadeOut(),
                         modifier = Modifier.align(Alignment.Center),
@@ -664,25 +686,65 @@ private class VideoZoom {
 }
 
 /**
- * Audio-only mode: the video area shows the thumbnail with a headphones badge
- * instead of a (black, video-less) surface. Controls draw on top as usual.
+ * Audio-only mode backdrop: the thumbnail blurred and darkened behind the
+ * controls. The now-listening card ([AudioOnlyCard]) draws on top of it.
  */
 @Composable
-private fun AudioOnlyCover(state: PlayerUiState, compact: Boolean) {
-    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+private fun AudioOnlyBackdrop(state: PlayerUiState) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
         YoutubeThumb(
             url = state.videoId?.let(VideoId::thumbnailUrl),
-            modifier = Modifier.fillMaxSize(),
-            contentDescription = state.title,
+            modifier = Modifier.fillMaxSize()
+                .graphicsLayer { scaleX = 1.3f; scaleY = 1.3f }
+                .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(24.dp) else Modifier),
         )
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
-        if (!compact) {
-            Icon(
-                painter = painterResource(R.drawable.ic_headphones),
-                contentDescription = stringResource(R.string.audio_only_mode),
-                tint = Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.size(40.dp),
+        // Pre-S has no blur: a stronger scrim keeps the controls readable.
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(
+            alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.45f else 0.62f)))
+    }
+}
+
+/**
+ * "Now listening" card for audio-only mode, in place of the centred transport:
+ * the cover at left, title / channel and a compact transport at right.
+ */
+@Composable
+private fun AudioOnlyCard(
+    state: PlayerUiState,
+    onPlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+        val artHeight = (maxHeight - 8.dp).coerceIn(48.dp, 120.dp)
+        val roomForTransport = maxHeight >= 88.dp
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            YoutubeThumb(
+                url = state.videoId?.let(VideoId::thumbnailUrl),
+                contentDescription = null,
+                modifier = Modifier.height(artHeight).aspectRatio(16f / 9f)
+                    .shadow(10.dp, RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp)),
             )
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(state.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(listOfNotNull(state.author, stringResource(R.string.audio_only_mode)).joinToString(" · "),
+                    color = Color.White.copy(alpha = 0.74f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (roomForTransport) {
+                    CenterControls(
+                        state = state,
+                        onPlayPause = onPlayPause,
+                        onPrevious = onPrevious,
+                        onNext = onNext,
+                        modifier = Modifier.padding(top = 6.dp),
+                        playSizeDp = 48,
+                        iconSize = 22,
+                        skipSizeDp = 40,
+                        gapDp = 4,
+                    )
+                }
+            }
         }
     }
 }
