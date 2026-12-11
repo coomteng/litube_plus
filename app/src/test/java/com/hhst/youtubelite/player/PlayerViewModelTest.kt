@@ -488,6 +488,91 @@ class PlayerViewModelTest {
         override fun goBack() = Unit
     }
 
+    // -- background data saver --
+
+    @Test
+    fun dataSaver_savesWhileTheHostIsStoppedAndRestoresOnStart() {
+        bindViewModel()
+        viewModel.onHostVisibility(true)
+        viewModel.playVideo(watchUrl, PageOrigin.HOST)
+        engine.settle(watchId)
+        assertEquals(false to false, engine.dataSaving)
+
+        viewModel.onHostVisibility(false) // screen off / Home / other app
+        assertEquals(true to false, engine.dataSaving)
+
+        viewModel.onHostVisibility(true)
+        assertEquals(false to false, engine.dataSaving)
+    }
+
+    @Test
+    fun dataSaver_hiddenPlayerSavesEvenWithTheAppInFront() {
+        bindViewModel()
+        viewModel.onHostVisibility(true)
+        viewModel.playVideo(watchUrl, PageOrigin.HOST)
+        engine.settle(watchId)
+
+        // Background play keeps audio running after leaving the watch page.
+        viewModel.onLeaveWatch()
+        assertFalse(viewModel.uiState.value.visible)
+        assertEquals(true to false, engine.dataSaving)
+    }
+
+    @Test
+    fun dataSaver_miniPlayerCountsAsSeen() {
+        bindViewModel()
+        viewModel.onHostVisibility(true)
+        viewModel.playVideo(watchUrl, PageOrigin.HOST)
+        engine.settle(watchId)
+        viewModel.enterMiniPlayer()
+        assertEquals(false to false, engine.dataSaving)
+    }
+
+    @Test
+    fun dataSaver_closingPlaybackEndsSaving() {
+        bindViewModel()
+        viewModel.onHostVisibility(true)
+        viewModel.playVideo(watchUrl, PageOrigin.HOST)
+        engine.settle(watchId)
+        viewModel.onMiniClose()
+        assertEquals(false to false, engine.dataSaving)
+        viewModel.onHostVisibility(false)
+        assertEquals(false to false, engine.dataSaving)
+        // The next video starts saving again once it is hidden.
+        viewModel.playVideo(watchUrl, PageOrigin.HOST)
+        assertEquals(true to false, engine.dataSaving)
+    }
+
+    @Test
+    fun audioOnlyMode_menuToggleIsSessionOnly() {
+        bindViewModel()
+        viewModel.onHostVisibility(true)
+        viewModel.playVideo(watchUrl, PageOrigin.HOST)
+        engine.settle(watchId)
+
+        viewModel.onAudioOnlyMode()
+        assertTrue(viewModel.uiState.value.audioOnlyMode)
+        assertEquals(true to true, engine.dataSaving)
+        assertFalse(preferences.isEnabled(PreferenceKeys.AUDIO_ONLY_MODE))
+
+        viewModel.onAudioOnlyMode()
+        assertFalse(viewModel.uiState.value.audioOnlyMode)
+        assertEquals(false to false, engine.dataSaving)
+    }
+
+    @Test
+    fun audioOnlyMode_settingIsTheDefault() {
+        engine = FakeEngine()
+        val cache = MemJsonCache()
+        cast = CastController(ContextWrapper(null), OkHttpClient())
+        queue = QueueRepository(cache)
+        preferences = ExtensionManager(MemoryPrefStore()).apply { setEnabled(PreferenceKeys.AUDIO_ONLY_MODE, true) }
+        viewModel = PlayerViewModel(engine, queue, preferences, cache, cast)
+        viewModel.onHostVisibility(true)
+        assertTrue(viewModel.uiState.value.audioOnlyMode)
+        assertEquals(true to true, engine.dataSaving)
+    }
+
     /**
      * Records playback commands and publishes test-driven snapshots. Only
      * [settle] marks a snapshot prepared, so recast waiters resume exactly
@@ -499,6 +584,12 @@ class PlayerViewModelTest {
 
         val playCalls = mutableListOf<String>()
         var stopCalls = 0
+        /** Last data-saver state: (saving, audioOnlyNow). */
+        var dataSaving: Pair<Boolean, Boolean>? = null
+
+        override fun setDataSaving(saving: Boolean, audioOnlyNow: Boolean) {
+            dataSaving = saving to audioOnlyNow
+        }
 
         fun finish() {
             _snapshot.value = _snapshot.value.copy(ended = true, isPlaying = false)

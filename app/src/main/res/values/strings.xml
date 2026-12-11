@@ -336,4 +336,8 @@
     <string name="about_save_cancelled">Save canceled</string>
     <string name="about_save_failed">Could not save diagnostics. Choose another location and try again.</string>
     <string name="player_live_unavailable">Live stream unavailable. Try again later.</string>
+    <string name="audio_only_mode">Audio only</string>
+    <string name="audio_only_mode_summary">Play only the sound and show the thumbnail instead of the video. Saves most of the data. The player menu can switch it for one session.</string>
+    <string name="audio_only_mode_on">Audio only</string>
+    <string name="audio_only_mode_off">Show video</string>
 </resources>

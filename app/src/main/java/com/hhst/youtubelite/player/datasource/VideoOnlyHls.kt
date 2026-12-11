@@ -146,6 +146,8 @@ internal class AudioCodecHlsPlaylistParserFactory(
     private val onMuxedAudio: ((MuxedHlsAudio.Selection) -> Unit)? = null,
     /** Called for a master without audio renditions: every variant carries its own audio. */
     private val onMuxedMaster: (() -> Unit)? = null,
+    /** Told whether the master carries audio in its variants (MUXED) or as renditions (SEPARATE). */
+    private val onSourceKind: ((SourceKind) -> Unit)? = null,
 ) : HlsPlaylistParserFactory {
     private val delegate = DefaultHlsPlaylistParserFactory()
 
@@ -161,7 +163,11 @@ internal class AudioCodecHlsPlaylistParserFactory(
     private fun stamp(parser: ParsingLoadable.Parser<HlsPlaylist>) =
         ParsingLoadable.Parser { uri: Uri, inputStream: InputStream ->
             val parsed = parser.parse(uri, inputStream)
-            if (parsed is HlsMultivariantPlaylist && parsed.audios.isEmpty() && parsed.variants.isNotEmpty()) onMuxedMaster?.invoke()
+            if (parsed is HlsMultivariantPlaylist && parsed.variants.isNotEmpty()) {
+                val muxed = parsed.audios.isEmpty()
+                if (muxed) onMuxedMaster?.invoke()
+                onSourceKind?.invoke(if (muxed) SourceKind.MUXED else SourceKind.SEPARATE)
+            }
             selectMuxedAudio(declareAudioCodecs(parsed), audioTrackKey, onMuxedAudio)
         }
 }

@@ -60,6 +60,8 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import com.hhst.youtubelite.R
 import com.hhst.youtubelite.player.GestureUi
 import com.hhst.youtubelite.player.PlayerUiState
+import com.hhst.youtubelite.extractor.VideoId
+import com.hhst.youtubelite.ui.YoutubeThumb
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
@@ -306,6 +308,9 @@ fun PlayerSurface(
         }
         if (state.casting && !pip) {
             Box(Modifier.fillMaxSize().background(Color.Black))
+        }
+        if (state.audioOnlyMode && !state.casting) {
+            AudioOnlyCover(state, compact = state.mini || pip)
         }
 
         if (state.mini && !pip) {
@@ -655,5 +660,29 @@ private class VideoZoom {
     private fun clamp() {
         offsetX = ZoomMath.clampTranslation(offsetX, widthPx, scale)
         offsetY = ZoomMath.clampTranslation(offsetY, heightPx, scale)
+    }
+}
+
+/**
+ * Audio-only mode: the video area shows the thumbnail with a headphones badge
+ * instead of a (black, video-less) surface. Controls draw on top as usual.
+ */
+@Composable
+private fun AudioOnlyCover(state: PlayerUiState, compact: Boolean) {
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        YoutubeThumb(
+            url = state.videoId?.let(VideoId::thumbnailUrl),
+            modifier = Modifier.fillMaxSize(),
+            contentDescription = state.title,
+        )
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
+        if (!compact) {
+            Icon(
+                painter = painterResource(R.drawable.ic_headphones),
+                contentDescription = stringResource(R.string.audio_only_mode),
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(40.dp),
+            )
+        }
     }
 }

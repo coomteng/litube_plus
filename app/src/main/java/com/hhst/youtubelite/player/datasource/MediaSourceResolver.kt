@@ -57,6 +57,13 @@ class MediaSourceResolver(
         muxedAudioListener = listener
     }
 
+    @Volatile private var sourceKindListener: (() -> (SourceKind) -> Unit)? = null
+
+    /** [listener] is asked once per HLS resolve for the receiver of the kind its master playlist reveals. */
+    fun onSourceKind(listener: () -> (SourceKind) -> Unit) {
+        sourceKindListener = listener
+    }
+
     data class Resolved(
         val mediaSource: MediaSource,
         val videoFormat: Format?,
@@ -67,6 +74,8 @@ class MediaSourceResolver(
          * track-selection constraints instead of a media-source rebuild.
          */
         val videoFormats: List<Format> = emptyList(),
+        /** How the source carries audio; UNKNOWN for HLS until its master playlist is parsed. */
+        val kind: SourceKind = SourceKind.UNKNOWN,
     )
 
     /** MediaItem metadata so the session player exposes title/author/artwork to the system media card. */
@@ -96,6 +105,7 @@ class MediaSourceResolver(
             val scoped = MediaSourceResolver(dataSources.withDiagnostics(diagnosticContext), startupBandwidth, startupVideoSupport, diagnosticContext)
             startupParameters?.let(scoped::configureStartupTrackSelection)
             muxedAudioListener?.let(scoped::onMuxedAudio)
+            sourceKindListener?.let(scoped::onSourceKind)
             return scoped.resolve(stream, metadata, preferredQuality, audioTrackKey, forceMuxed, subtitleKey, excludeClient)
         }
         val meta = sessionMetadata(metadata)
@@ -132,7 +142,7 @@ class MediaSourceResolver(
         if (muxed != null) {
             return Resolved(
                 withSubtitles(singleFormatSource(muxed, durationMs, meta), subtitles),
-                muxed, null,
+                muxed, null, kind = SourceKind.MUXED,
             )
         }
 
@@ -156,7 +166,8 @@ class MediaSourceResolver(
             // A master without renditions carries each language as muxed
             // variants of its own; play one language and report the rest.
             val startupRetry = HlsStartupRetry()
-            val parsers = AudioCodecHlsPlaylistParserFactory(audioTrackKey, muxedAudioListener?.invoke(), startupRetry::masterLoaded)
+            val parsers = AudioCodecHlsPlaylistParserFactory(audioTrackKey, muxedAudioListener?.invoke(), startupRetry::masterLoaded,
+                sourceKindListener?.invoke())
             val select = startupVideoSupport?.let { support ->
                 { formats: List<MediaFormat>, estimate: Long ->
                     val parameters = startupParameters?.invoke()
@@ -183,7 +194,7 @@ class MediaSourceResolver(
         stream.dashUrl?.takeIf { it.isNotBlank() }?.let {
             return Resolved(
                 withSubtitles(dashSource(it, meta, stream.dashRequestPlan), subtitles),
-                null, null,
+                null, null, kind = SourceKind.SEPARATE,
             )
         }
 
@@ -195,7 +206,7 @@ class MediaSourceResolver(
             if (muxedFloor != null) {
                 return Resolved(
                     withSubtitles(singleFormatSource(muxedFloor, durationMs, meta), subtitles),
-                    muxedFloor, null,
+                    muxedFloor, null, kind = SourceKind.MUXED,
                 )
             }
         }
@@ -218,7 +229,7 @@ class MediaSourceResolver(
         if (audioOnly != null) {
             return Resolved(
                 withSubtitles(singleFormatSource(audioOnly, durationMs, meta), subtitles),
-                null, audioOnly,
+                null, audioOnly, kind = SourceKind.AUDIO_ONLY,
             )
         }
 
@@ -267,7 +278,26 @@ class MediaSourceResolver(
             videoFormat = video,
             audioFormat = audio,
             videoFormats = videoPool,
+            kind = SourceKind.SEPARATE,
         )
+    }
+
+    /**
+     * Audio-only source for [format] (the background data saver's file), with
+     * the same subtitle side-loading as a normal resolve.
+     */
+    fun audioOnly(
+        format: Format,
+        metadata: Metadata,
+        subtitles: List<Subtitle>,
+        diagnosticContext: DiagnosticContext? = null,
+    ): Resolved {
+        if (diagnosticContext != null) {
+            return MediaSourceResolver(dataSources.withDiagnostics(diagnosticContext), startupBandwidth, startupVideoSupport, diagnosticContext)
+                .audioOnly(format, metadata, subtitles)
+        }
+        val source = singleFormatSource(format, metadata.duration * 1000, sessionMetadata(metadata))
+        return Resolved(withSubtitles(source, subtitles), null, format, kind = SourceKind.AUDIO_ONLY)
     }
 
     // -- live --
@@ -293,7 +323,7 @@ class MediaSourceResolver(
                 .setLoadErrorHandlingPolicy(PlaybackLoadErrorPolicy())
             return Resolved(
                 withSubtitles(factory.createMediaSource(liveItem(url)), subtitles),
-                null, null,
+                null, null, kind = SourceKind.SEPARATE,
             )
         }
         stream.hlsUrl?.takeIf { it.isNotBlank() }?.let { url ->
@@ -316,7 +346,7 @@ class MediaSourceResolver(
             ?: throw IllegalStateException("LIVE_STREAM_SOURCE_UNAVAILABLE")
         return Resolved(
             withSubtitles(progressive(best.url, best.mimeType.ifBlank { null }, meta, dataSources.ytLiveProgressive), subtitles),
-            best, null,
+            best, null, kind = SourceKind.MUXED,
         )
     }
 

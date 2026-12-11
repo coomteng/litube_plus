@@ -32,6 +32,8 @@ object PreferenceKeys {
     const val AUTO_CHECK_UPDATES = "auto_check_updates"
 
     const val ENABLE_BACKGROUND_PLAY = "enable_background_play"
+    /** Play only the audio, also in the foreground (thumbnail instead of video). */
+    const val AUDIO_ONLY_MODE = "audio_only_mode"
     const val ENABLE_PIP = "enable_pip"
     const val ENABLE_IN_APP_MINI_PLAYER = "enable_in_app_mini_player"
 
@@ -102,6 +104,7 @@ object PreferenceKeys {
         REMEMBER_QUALITY to true,
         AVOID_VP9 to false,
         ENABLE_BACKGROUND_PLAY to true,
+        AUDIO_ONLY_MODE to false,
         ENABLE_PIP to true,
         ENABLE_IN_APP_MINI_PLAYER to true,
         REMEMBER_RESIZE_MODE to false,

@@ -310,4 +310,8 @@
     <string name="about_save_cancelled">已取消保存</string>
     <string name="about_save_failed">无法保存诊断日志，请选择其他位置后重试。</string>
     <string name="player_live_unavailable">直播暂不可用，请稍后重试。</string>
+    <string name="audio_only_mode">只听音频</string>
+    <string name="audio_only_mode_summary">只播放声音，用封面图代替画面，可省下大部分流量。播放器菜单里可临时切换本次播放。</string>
+    <string name="audio_only_mode_on">只听音频</string>
+    <string name="audio_only_mode_off">显示画面</string>
 </resources>

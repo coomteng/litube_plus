@@ -198,8 +198,15 @@ class MainActivity : ComponentActivity() {
         playerViewModel.returnFromAudioOnlyBackground()
     }
 
+    override fun onStart() {
+        super.onStart()
+        playerViewModel.onHostVisibility(true)
+    }
+
     override fun onStop() {
         super.onStop()
+        // Screen off, Home, another app or a dismissed PiP window: nobody sees the video.
+        if (!isChangingConfigurations) playerViewModel.onHostVisibility(false)
         closeStoppedPip()
     }
 

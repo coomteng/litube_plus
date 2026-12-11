@@ -308,4 +308,8 @@
     <string name="about_save_cancelled">已取消儲存</string>
     <string name="about_save_failed">無法儲存診斷記錄，請選擇其他位置後再試。</string>
     <string name="player_live_unavailable">直播暫時無法使用，請稍後再試。</string>
+    <string name="audio_only_mode">只聽音訊</string>
+    <string name="audio_only_mode_summary">只播放聲音，以封面圖取代畫面，可省下大部分流量。播放器選單可暫時切換本次播放。</string>
+    <string name="audio_only_mode_on">只聽音訊</string>
+    <string name="audio_only_mode_off">顯示畫面</string>
 </resources>

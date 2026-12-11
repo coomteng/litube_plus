@@ -140,6 +140,10 @@ data class PlayerUiState(
     val castPairing: Boolean = false,
     /** User-adjustable subtitle appearance (persists across videos). */
     val subtitleStyle: SubtitleStyle = SubtitleStyle(),
+    /** Audio-only mode: the surface shows the thumbnail and only audio is fetched. */
+    val audioOnlyMode: Boolean = false,
+    /** The data saver swapped the video for its audio-only file. */
+    val audioOnlyActive: Boolean = false,
 )
 
 /**
@@ -283,6 +287,15 @@ class PlayerViewModel(
     /** Last "playlist present" answer from the page (Bridge push). */
     @Volatile private var pageHasPlaylist = false
 
+    /** Activity window is started (visible on screen, including PiP). */
+    private var hostStarted = false
+
+    /** Audio-only mode for this session; seeded from (and reset by) the setting. */
+    private var audioOnlyMode = false
+
+    /** The user closed playback (mini close, PiP dismiss, exit without background play): nothing to save. */
+    private var playbackClosed = false
+
     /** Installed once in the init block; the process-scoped router is never re-pointed. */
     private val commandHandler = object : PlaybackCommandRouter.Handler {
         override fun onPlayPause() { this@PlayerViewModel.onPlayPause() }
@@ -313,8 +326,18 @@ class PlayerViewModel(
                 ),
             )
         }
+        audioOnlyMode = prefs.isEnabled(PreferenceKeys.AUDIO_ONLY_MODE)
+        _uiState.update { it.copy(audioOnlyMode = audioOnlyMode) }
+        prefs.addOnChangedListener { key ->
+            if (key == PreferenceKeys.AUDIO_ONLY_MODE || key == "*") mainHandler.post {
+                setAudioOnlyMode(prefs.isEnabled(PreferenceKeys.AUDIO_ONLY_MODE))
+            }
+        }
         viewModelScope.launch {
             engine.snapshot.collect { s -> mergeSnapshot(s) }
+        }
+        viewModelScope.launch {
+            uiState.collect { syncDataSaver() }
         }
         viewModelScope.launch {
             queue.state.collect { q ->
@@ -450,6 +473,7 @@ class PlayerViewModel(
                 sponsorCountdownSec = s.sponsorCountdownSec,
                 sponsorChip = s.sponsorChip,
                 sponsorChipHighlight = s.sponsorChipHighlight,
+                audioOnlyActive = s.audioOnlyActive,
             )
         }
         maybeSyncQueue(s)
@@ -500,6 +524,38 @@ class PlayerViewModel(
     }
 
     fun setVideoVisible(visible: Boolean) = engine.setVideoVisible(visible)
+
+    // -- background data saver --
+
+    /** Activity onStart/onStop: a stopped activity means nobody sees the video. */
+    fun onHostVisibility(started: Boolean) {
+        if (hostStarted == started) return
+        hostStarted = started
+        syncDataSaver()
+    }
+
+    /** Player menu toggle: applies to this session only; the setting keeps the default. */
+    override fun onAudioOnlyMode() {
+        haptics?.perform(HapticsController.Event.SELECTION)
+        setAudioOnlyMode(!audioOnlyMode)
+    }
+
+    private fun setAudioOnlyMode(enabled: Boolean) {
+        if (audioOnlyMode == enabled) return
+        audioOnlyMode = enabled
+        _uiState.update { it.copy(audioOnlyMode = enabled) }
+    }
+
+    /**
+     * The video is seen only while the activity is started and the player
+     * overlay (page, fullscreen, mini or PiP) is shown. Everything else is
+     * audio to the user, so the engine may stop fetching video.
+     */
+    private fun syncDataSaver() {
+        if (_uiState.value.visible) playbackClosed = false
+        val videoSeen = hostStarted && _uiState.value.visible
+        engine.setDataSaving(saving = !playbackClosed && (audioOnlyMode || !videoSeen), audioOnlyNow = audioOnlyMode)
+    }
 
     fun onShortsOpened() {
         if (inShorts) return
@@ -609,18 +665,20 @@ class PlayerViewModel(
         playbackRequestSeq++
         autoplayRequestId.incrementAndGet()
         autoEnteredFullscreen = false
-        if (audioOnlyBackground) {
-            audioOnlyBackground = false
-            engine.setAudioOnly(false)
-        }
+        audioOnlyBackground = false
+        // Closing ends the saver too (the next video starts with its video track);
+        // an exit that keeps background audio playing keeps saving.
+        if (pausePlayback) playbackClosed = true
         _uiState.update {
             it.copy(visible = false, fullscreen = false, locked = false, mini = false)
         }
+        syncDataSaver()
         engine.cancelPending(pausePlayback)
     }
 
     /** Queue navigation keeps the current surface. */
     private fun startPlayback(url: String, keepMini: Boolean) {
+        playbackClosed = false
         autoplayRequestId.incrementAndGet()
         playbackRequestSeq++
         val token = playbackRequestSeq
@@ -1283,11 +1341,11 @@ class PlayerViewModel(
     var audioOnlyBackground: Boolean = false
         private set
 
+    /** The activity finishes right after; the stopped host turns on the data saver. */
     fun playAudioOnlyInBackground() {
         audioOnlyBackground = true
         autoEnteredFullscreen = false
         _uiState.update { it.copy(fullscreen = false, locked = false) }
-        engine.setAudioOnly(true)
         engine.setVideoVisible(false)
     }
 
@@ -1295,7 +1353,6 @@ class PlayerViewModel(
         if (!audioOnlyBackground) return
         audioOnlyBackground = false
         _uiState.update { it.copy(mini = false, controlsVisible = true) }
-        engine.setAudioOnly(false)
         engine.setVideoVisible(_uiState.value.visible)
     }
 

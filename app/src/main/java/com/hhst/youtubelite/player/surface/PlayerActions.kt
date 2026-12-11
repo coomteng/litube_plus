@@ -64,6 +64,8 @@ interface PlayerPlaybackActions {
      * default so implementors that do not own cast discovery stay unaffected.
      */
     fun onCastDiscovery(enabled: Boolean) {}
+    /** Player menu: toggle audio-only mode for this session. */
+    fun onAudioOnlyMode() {}
     /** Finger up: gesture overlays (edge sliders) clear. */
     fun onGestureEnd()
 }

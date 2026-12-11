@@ -58,7 +58,10 @@ import com.hhst.youtubelite.extractor.OEmbedTitleFetcher
 import com.hhst.youtubelite.extractor.Stream
 import com.hhst.youtubelite.extractor.VideoId
 import com.hhst.youtubelite.player.PREF_TTL_MS
+import com.hhst.youtubelite.player.datasource.AudioSaver
 import com.hhst.youtubelite.player.datasource.AudioTrackChoice
+import com.hhst.youtubelite.player.datasource.CappableSelectionFactory
+import com.hhst.youtubelite.player.datasource.SourceKind
 import com.hhst.youtubelite.player.datasource.AudioTrackIdentity
 import com.hhst.youtubelite.player.datasource.CastAudioSelection
 import com.hhst.youtubelite.player.datasource.CodecCapabilities
@@ -162,6 +165,8 @@ data class PlaybackSnapshot(
     /** True when [sponsorChip] targets a highlight point (chip jumps TO it). */
     val sponsorChipHighlight: Boolean = false,
     val diagnostics: PlaybackDiagnostics = PlaybackDiagnostics(),
+    /** The data saver replaced the video with its audio-only file (muxed source, hidden for a while). */
+    val audioOnlyActive: Boolean = false,
 )
 
 interface PlaybackApi {
@@ -172,7 +177,15 @@ interface PlaybackApi {
     fun retry()
     fun stop()
     fun setVideoVisible(visible: Boolean) {}
-    fun setAudioOnly(enabled: Boolean) {}
+    /**
+     * Background data saver. [saving] is true while nobody can see the video
+     * (screen off, app in the background, player hidden) or in audio-only
+     * mode. Separate audio/video sources drop the video track; muxed HLS
+     * steps down to [AudioSaver.MUXED_HIDDEN_MAX_HEIGHT] and, after
+     * [AudioSaver.AUDIO_ONLY_AFTER_MS] (or at once when [audioOnlyNow]),
+     * switches to the audio-only file. Ignored while casting.
+     */
+    fun setDataSaving(saving: Boolean, audioOnlyNow: Boolean = false) {}
     fun setVideoSurface(surface: SurfaceView?)
     fun playOrPause()
     fun play()
@@ -279,7 +292,10 @@ class PlaybackEngine(
     private val appContext = context.applicationContext
     /** Cached [ExtensionManager.bufferSeconds]: read on the playback thread every few ms. */
     @Volatile private var bufferSeconds = prefs.bufferSeconds()
-    private val trackSelector = DefaultTrackSelector(context, StartCappedSelectionFactory())
+    /** Data saver height cap, read by the video selections on the playback thread. */
+    @Volatile private var saverCap = Int.MAX_VALUE
+    private val trackSelector = DefaultTrackSelector(context,
+        StartCappedSelectionFactory(CappableSelectionFactory { saverCap }))
 
     private val player: ExoPlayer = ExoPlayer.Builder(context)
         .setRenderersFactory(QuirkAwareRenderersFactory(context).setEnableDecoderFallback(true))
@@ -475,6 +491,14 @@ class PlaybackEngine(
             }
             listener
         }
+        resolver.onSourceKind {
+            val generation = playbackGeneration.get()
+            val listener = { kind: SourceKind ->
+                handler.post { if (stillCurrent(generation) && !audioOnlySource) onSourceKind(kind) }
+                Unit
+            }
+            listener
+        }
         // No tunneling: it is a decoder-pair constraint that
         // can silently veto track-selection changes on some devices.
         player.addListener(object : Player.Listener {
@@ -656,7 +680,8 @@ class PlaybackEngine(
         val generation = playbackGeneration.get()
         val context = beginDiagnostics(videoId, generation)
         val preparing = AppLog.operation(AppLog.Category.PLAYER, "prepare", context.child(), mapOf("reextract" to reExtract))
-        if (videoId != _snapshot.value.videoId) audioPreference = null
+        if (videoId != _snapshot.value.videoId) { audioPreference = null; audioOnlyFailedFor = null }
+        resetSaverSource()
         handler.removeCallbacks(diagnosticTicker); handler.post(diagnosticTicker)
         val speed = rememberedSpeed()
         val loop = rememberedLoopMode()
@@ -701,6 +726,8 @@ class PlaybackEngine(
             // pin while the extraction runs and must not adapt up in the gap.
             clearVideoConstraints()
             applyPreferredQualityConstraint()
+            sourceKind = source.kind
+            applySaver()
             sponsorBlock.load(videoId, context)
 
             val durationMs = metadata.duration * 1000L
@@ -816,6 +843,7 @@ class PlaybackEngine(
         player.clearMediaItems()
         adaptiveVideoPool = emptyList()
         pinnedQuality = null
+        resetSaverSource()
         _snapshot.value = PlaybackSnapshot()
         diagnosticContext = null; attachedContext = null
         attachCastPlayer(null)
@@ -829,10 +857,195 @@ class PlaybackEngine(
         videoVisible = visible
     }
 
-    override fun setAudioOnly(enabled: Boolean) {
-        trackSelector.parameters = trackSelector.parameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, enabled)
-            .build()
+    // -- background data saver --
+
+    private var saving = false
+    private var savingImmediate = false
+    private var hiddenSinceMs = 0L
+    private var sourceKind = SourceKind.UNKNOWN
+    private var videoDisabledBySaver = false
+    /** A manual quality above the muxed cap is suspended by a size constraint while hidden. */
+    private var pinCappedBySaver = false
+    /** Phase B: the audio-only file replaced the muxed source. */
+    private var audioOnlySource = false
+    /** Audio-only switch failed or is unavailable for this video; stay on the capped video. */
+    private var audioOnlyFailedFor: String? = null
+    /** The audio-only switch came due while paused; it runs on the next play. */
+    private var audioOnlyPending = false
+    private var saverJob: Job? = null
+    private val audioOnlyTimer = Runnable { onAudioOnlyDue() }
+
+    override fun setDataSaving(saving: Boolean, audioOnlyNow: Boolean) {
+        val immediate = saving && audioOnlyNow
+        if (saving == this.saving && immediate == savingImmediate) return
+        if (saving && !this.saving) hiddenSinceMs = elapsed()
+        this.saving = saving
+        savingImmediate = immediate
+        saverLog(if (saving) "hidden" else "visible", "immediate" to immediate)
+        applySaver()
+    }
+
+    private fun saverActive() = saving && castPlayer == null
+
+    private fun saverLog(action: String, vararg fields: Pair<String, Any?>, failure: Throwable? = null) =
+        playerLog("audio_saver", mapOf("action" to action, "kind" to sourceKind.name) + fields, failure)
+
+    private fun onSourceKind(kind: SourceKind) {
+        if (kind == sourceKind) return
+        sourceKind = kind
+        if (saving) saverLog("source_kind")
+        applySaver()
+    }
+
+    /**
+     * Brings the player in line with the saver state. Idempotent: called on
+     * every visibility change, source attach, source-kind report and cast
+     * attach/detach.
+     */
+    private fun applySaver() {
+        val active = saverActive()
+        saverCap = if (active) AudioSaver.MUXED_HIDDEN_MAX_HEIGHT else Int.MAX_VALUE
+        // Before an HLS master is parsed its kind is unknown: keep the previous
+        // state rather than flip the video track twice around the first chunk.
+        val disableVideo = active && (sourceKind == SourceKind.SEPARATE ||
+            (sourceKind == SourceKind.UNKNOWN && videoDisabledBySaver))
+        if (disableVideo != videoDisabledBySaver) {
+            videoDisabledBySaver = disableVideo
+            trackSelector.parameters = trackSelector.parameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, disableVideo)
+                .build()
+            saverLog(if (disableVideo) "video_disabled" else "video_enabled")
+        }
+        applyPinCap(active && sourceKind == SourceKind.MUXED && !audioOnlySource)
+        handler.removeCallbacks(audioOnlyTimer)
+        if (!active) {
+            audioOnlyPending = false
+            saverJob?.cancel()
+            if (audioOnlySource) leaveAudioOnlySource()
+            return
+        }
+        if (audioOnlySource || sourceKind != SourceKind.MUXED || _snapshot.value.isLive ||
+            audioOnlyFailedFor == _snapshot.value.videoId) return
+        val delay = if (savingImmediate) 0L
+            else (hiddenSinceMs + AudioSaver.AUDIO_ONLY_AFTER_MS - elapsed()).coerceAtLeast(0L)
+        handler.postDelayed(audioOnlyTimer, delay)
+    }
+
+    /**
+     * A manual pick is a fixed height, which the adaptive cap cannot lower.
+     * Suspend it with a size constraint while hidden (one rebuffer, nobody is
+     * watching) and restore the exact pick when the video is visible again.
+     */
+    private fun applyPinCap(on: Boolean) {
+        val pin = pinnedQuality
+        val pinHeight = pin?.let(StreamSelection::parseHeight) ?: 0
+        val want = on && pinHeight > AudioSaver.MUXED_HIDDEN_MAX_HEIGHT
+        if (want == pinCappedBySaver) return
+        pinCappedBySaver = want
+        if (want) {
+            trackSelector.parameters = trackSelector.parameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                .setMinVideoSize(0, 0)
+                .setMaxVideoSize(Int.MAX_VALUE, AudioSaver.MUXED_HIDDEN_MAX_HEIGHT)
+                .build()
+            saverLog("manual_quality_capped", "height" to pinHeight)
+        } else if (pin != null && pinHeight > 0) {
+            findVideoTrack(pinHeight, StreamSelection.parseFps(pin))?.let(::applyVideoTrackOverride)
+                ?: pinVideoHeight(pinHeight)
+            saverLog("manual_quality_restored", "height" to pinHeight)
+        }
+    }
+
+    /** Per-source saver state; the visibility state itself survives (it belongs to the host). */
+    private fun resetSaverSource() {
+        handler.removeCallbacks(audioOnlyTimer)
+        saverJob?.cancel()
+        audioOnlySource = false
+        audioOnlyPending = false
+        pinCappedBySaver = false
+        sourceKind = SourceKind.UNKNOWN
+    }
+
+    private fun onAudioOnlyDue() {
+        if (!saverActive() || audioOnlySource || sourceKind != SourceKind.MUXED) return
+        // Paused: nothing loads anyway (PausedLoadControl); switch when playback resumes.
+        if (!userWantsPlay) { audioOnlyPending = true; return }
+        enterAudioOnlySource()
+    }
+
+    /**
+     * Phase B: the muxed source is replaced by the audio-only file at the
+     * current position. Muxed HLS sessions carry no file formats, so they come
+     * from a catalog extraction (the same one downloads and casting use).
+     * [force] re-attaches while already audio-only (track or caption change).
+     */
+    private fun enterAudioOnlySource(force: Boolean = false) {
+        val metadata = currentMetadata ?: return
+        val stream = currentStream ?: return
+        val videoId = metadata.id
+        if (videoId != _snapshot.value.videoId) return
+        val generation = playbackGeneration.get()
+        val trackKey = _snapshot.value.audioTrackKey ?: audioPreference
+        val subtitles = SubtitleSelection.select(stream.subtitles, _snapshot.value.subtitleKey)
+        val context = diagnosticContext
+        saverJob?.cancel()
+        saverJob = scope.launch {
+            val format = try {
+                AudioSaver.pickAudioOnly(stream.formats, trackKey) ?: withContext(Dispatchers.IO) {
+                    val (catalogMeta, catalog) = extractor.awaitMedia(videoId, context)
+                    if (catalogMeta.id != videoId) null else AudioSaver.pickAudioOnly(catalog.formats, trackKey)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                saverLog("audio_only_lookup_failed", failure = t)
+                null
+            }
+            if (!stillCurrent(generation) || !saverActive() || (audioOnlySource && !force)) return@launch
+            if (format == null) {
+                audioOnlyFailedFor = videoId
+                saverLog("audio_only_unavailable", "track" to trackKey)
+                return@launch
+            }
+            attachAudioOnly(format, metadata, subtitles)
+        }
+    }
+
+    private suspend fun attachAudioOnly(format: Format, metadata: Metadata, subtitles: List<com.hhst.youtubelite.extractor.Subtitle>) {
+        val generation = playbackGeneration.incrementAndGet()
+        val context = beginDiagnostics(metadata.id, generation)
+        val source = try {
+            withContext(Dispatchers.IO) { resolver.audioOnly(format, metadata, subtitles, context) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Throwable) {
+            audioOnlyFailedFor = metadata.id
+            saverLog("audio_only_failed", failure = t)
+            return
+        }
+        coroutineContext.ensureActive()
+        if (!stillCurrent(generation) || !saverActive()) return
+        val speed = activePlayer().playbackParameters.speed
+        attachedContext = context
+        player.setMediaSource(source.mediaSource, player.currentPosition)
+        player.setPlaybackSpeed(speed)
+        player.prepare()
+        attachedGeneration = generation
+        player.playWhenReady = castPlayer == null && userWantsPlay
+        audioOnlySource = true
+        _snapshot.value = _snapshot.value.copy(audioOnlyActive = true, audioFormat = format)
+        saverLog("audio_only_attached", "itag" to format.itag, "bitrate" to format.bitrate,
+            "client" to StreamSelection.streamingClient(format.url), "window_exempt" to StreamSelection.isWindowExempt(format))
+    }
+
+    /** Back from phase B: rebuild the regular source at the current position. */
+    private fun leaveAudioOnlySource() {
+        audioOnlySource = false
+        _snapshot.value = _snapshot.value.copy(audioOnlyActive = false)
+        val stream = currentStream ?: return
+        val metadata = currentMetadata ?: return
+        saverLog("audio_only_left")
+        rebuildAtCurrentPosition(stream, metadata, preferredQuality = pinnedQuality)
     }
 
     override fun setVideoSurface(surface: SurfaceView?) {
@@ -892,6 +1105,7 @@ class PlaybackEngine(
         playerLog("resume", mapOf("position_ms" to activePlayer().currentPosition))
         resumePlayback(activePlayer())
         notifyTransport(activePlayer().isPlaying)
+        if (audioOnlyPending) { audioOnlyPending = false; onAudioOnlyDue() }
     }
 
     override fun pause() {
@@ -1001,6 +1215,15 @@ class PlaybackEngine(
      */
     override fun setQuality(label: String?) {
         videoPinRescued = false
+        if (audioOnlySource) {
+            // No video to switch; the pick applies when the video comes back.
+            pinnedQuality = label
+            _snapshot.value = _snapshot.value.copy(qualityLabel = label)
+            if (prefs.isEnabled(PreferenceKeys.REMEMBER_QUALITY)) {
+                if (label == null) cache.invalidate(KEY_QUALITY) else cache.put(KEY_QUALITY, label, PREF_TTL_MS)
+            }
+            return
+        }
         if (label == null) {
             clearVideoConstraints()
             pinnedQuality = null
@@ -1149,6 +1372,7 @@ class PlaybackEngine(
             videoFormat = poolMatch ?: _snapshot.value.videoFormat,
         )
         val pin = pinnedQuality ?: return
+        if (pinCappedBySaver) return
         val pinHeight = StreamSelection.parseHeight(pin)
         if (pinHeight <= 0) return
         val match = findVideoTrack(pinHeight, StreamSelection.parseFps(pin)) ?: return
@@ -1299,6 +1523,11 @@ class PlaybackEngine(
     override fun setAudioTrack(trackKey: String?) {
         // A manual dub applies to this video. Every new video starts with Original.
         audioPreference = trackKey
+        if (audioOnlySource) {
+            _snapshot.value = _snapshot.value.copy(audioTrackKey = trackKey)
+            enterAudioOnlySource(force = true)
+            return
+        }
         val renditionMenu = _snapshot.value.audioTracks.any { it.key.startsWith("hls:") }
         if (trackKey?.startsWith("hls:") == true || (trackKey == null && renditionMenu)) {
             _snapshot.value = _snapshot.value.copy(audioTrackKey = trackKey)
@@ -1332,7 +1561,9 @@ class PlaybackEngine(
         }
         val stream = currentStream
         val metadata = currentMetadata
-        if (stream != null && metadata != null && trackKey != null) {
+        if (audioOnlySource && trackKey != null) {
+            enterAudioOnlySource(force = true)
+        } else if (stream != null && metadata != null && trackKey != null) {
             rebuildAtCurrentPosition(stream, metadata, subtitleKey = trackKey)
         }
         applySubtitle(trackKey)
@@ -1478,8 +1709,11 @@ class PlaybackEngine(
             if (player.isPlaying) handler.post(ticker)
             publishNotification(player)
             publish()
+            applySaver()
             return keepLocal
         }
+        // The receiver plays the regular source; local leaves any saver state.
+        applySaver()
         receiverVideoId = _snapshot.value.videoId
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1645,6 +1879,14 @@ class PlaybackEngine(
         if (metadata != null && metadata.id != videoId) return
         if (isTextRendererError(error)) {
             recoverFromTextError()
+            return
+        }
+        if (audioOnlySource) {
+            // The audio-only file is an optimization: on any failure go back to
+            // the (capped) regular source instead of running its recovery chain.
+            audioOnlyFailedFor = videoId
+            saverLog("audio_only_failed", failure = error)
+            leaveAudioOnlySource()
             return
         }
         var reason = recoveryReason(error)
@@ -1868,6 +2110,8 @@ class PlaybackEngine(
                 // Clear just before the swap: the old source keeps playing (and
                 // its pin) while the resolve runs and must not adapt up in the gap.
                 clearVideoConstraints()
+                pinCappedBySaver = false
+                sourceKind = source.kind
                 attachedContext = context
                 player.setMediaSource(source.mediaSource, startMs)
                 player.setPlaybackSpeed(speed)
@@ -1887,12 +2131,16 @@ class PlaybackEngine(
                 var honored: String? = null
                 if (preferredQuality != null) {
                     val h = StreamSelection.parseHeight(preferredQuality)
-                    if (h > 0 && adaptiveVideoPool.any { it.height == h }) {
+                    // HLS carries its ladder in the playlist, not in the pool; pin it the
+                    // same way a fresh load does (applyPreferredQualityConstraint).
+                    val hls = adaptiveVideoPool.isEmpty() && !forceMuxed && !stream.hlsUrl.isNullOrBlank()
+                    if (h > 0 && (adaptiveVideoPool.any { it.height == h } || hls)) {
                         pinVideoHeight(h)
                         honored = preferredQuality
                     }
                 }
                 pinnedQuality = honored
+                applySaver()
                 val audioChoices = AudioTrackIdentity.choices(stream.formats)
                 _snapshot.value = _snapshot.value.copy(
                     qualityLabel = honored,
