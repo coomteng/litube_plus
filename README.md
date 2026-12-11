@@ -46,8 +46,8 @@ URL directly as an alternative.
 * Audio when nobody watches: with the screen off, the app in the background or the player hidden,
   only audio is fetched (DASH and HLS with separate audio drop the video track; signed-in muxed
   HLS steps down to 360p, the lowest rung with regular AAC audio, and after 2 minutes switches to
-  the audio-only file). An "Audio only" mode (Settings → Player, or per session in the player
-  menu) does the same in the foreground and shows the thumbnail.
+  the audio-only file). An "Audio only" mode (Settings → Player, or per session with the
+  headphones button next to CC) does the same in the foreground and shows a now-listening card.
 * Adjustable read-ahead buffer (Settings → Playback, 10–120 s, default 50 s): longer rides out
   network drops, shorter saves data; very high-bitrate video stops earlier to stay within memory.
 * Faster watch start-up: gzip'd HLS playlists, cookie reads off the media read path.
